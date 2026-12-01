@@ -23,7 +23,8 @@ inEntry = (allowPre and preOk) or (allowReg and regOk) or (allowPost and postOk)
 endMin = allowPost ? 20 * 60 : 16 * 60
 tfMin = timeframe.in_seconds() / 60
 closeMin = hour(time_close, ny) * 60 + minute(time_close, ny)
-flatNow = closeMin + tfMin >= endMin
+dayFlat = input.bool(true, "당일 청산(밤 넘기지 않기)", group=grpS)
+flatNow = dayFlat and closeMin + tfMin >= endMin
 sessName = inPre ? "프리" : inPost ? "애프터" : "정규"
 
 // ===== 신호 (TS Pro: MACD 교차 + 0선 + 퍼센트) =====
