@@ -1078,3 +1078,23 @@ def test_briefing_trim_by_market_uses_each_exchange_timezone(monkeypatch):
     monkeypatch.setattr(pp, "trim_partial", lambda g, tz, hour, now=None: seen.update({tz: (sorted(g), hour)}) or g)
     b.trim_by_market({"AAPL": df, "SPX": df, "7203.T": df, "0700.HK": df})
     assert seen["America/New_York"] == (["AAPL", "SPX"], 17) and seen["Asia/Tokyo"] == (["7203.T"], 16) and seen["Asia/Hong_Kong"] == (["0700.HK"], 17)
+
+
+def test_etfcheck_snapshot_events_and_split_cleaning():
+    import numpy as np
+    import pandas as pd
+    from stock.etfcheck import bounce_events, clean, report, snapshot
+    idx = pd.bdate_range("2024-01-01", periods=400)
+    rng = np.random.default_rng(3)
+    c = 100 * np.exp(np.cumsum(rng.normal(0, 0.03, 400)))
+    df = pd.DataFrame({"open": c, "high": c, "low": c, "close": c}, index=idx)
+    s = snapshot(df)
+    assert s["n"] == 400 and abs(s["r5"] - (c[-1] / c[-6] - 1)) < 1e-9
+    ev = bounce_events(df)
+    assert (ev["date"].diff().dropna() >= pd.Timedelta(days=10)).all()      # 겹치는 재발생은 건너뛴다
+    split = df.copy()
+    split.iloc[:200] = split.iloc[:200] * 10                                 # 중간에 분할처럼 가격이 확 변한 데이터
+    fixed, dropped = clean(split)
+    assert dropped == 200 and len(fixed) == 200
+    out = report("TEST", df)
+    assert "[TEST]" in out and "60일 고점" in out and "미래를 보장하지 않습니다" not in out and "읽는 법" in out
