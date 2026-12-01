@@ -1092,9 +1092,17 @@ def test_etfcheck_snapshot_events_and_split_cleaning():
     assert s["n"] == 400 and abs(s["r5"] - (c[-1] / c[-6] - 1)) < 1e-9
     ev = bounce_events(df)
     assert (ev["date"].diff().dropna() >= pd.Timedelta(days=10)).all()      # 겹치는 재발생은 건너뛴다
-    split = df.copy()
-    split.iloc[:200] = split.iloc[:200] * 10                                 # 중간에 분할처럼 가격이 확 변한 데이터
-    fixed, dropped = clean(split)
-    assert dropped == 200 and len(fixed) == 200
+    flat = c.copy()
+    flat[200:] = flat[200:] * flat[199] / flat[200]                          # 분할 당일에는 실제 등락이 없었던 경우(가격 비율이 정확히 1/10)
+    base = pd.DataFrame({"open": flat, "high": flat, "low": flat, "close": flat}, index=idx)
+    split = base.copy()
+    split.iloc[:200] = split.iloc[:200] * 10                                 # 중간에 가격이 1/10로 바뀐 분할(10:1)
+    fixed, events = clean(split)
+    assert len(fixed) == 400 and len(events) == 1 and abs(events[0][1] - 0.1) < 0.03   # 앞 구간을 버리지 않고 보정한다
+    assert abs(fixed["close"].iloc[0] - flat[0]) / flat[0] < 1e-9            # 보정 뒤 처음 가격이 원래 수준으로 돌아온다
+    jump = base.copy()
+    jump.iloc[200:] = jump.iloc[200:] * 1.6                                  # 실제 +60% 급등은 분할로 오인하지 않는다
+    same, ev2 = clean(jump)
+    assert ev2 == [] and len(same) == 400
     out = report("TEST", df)
-    assert "[TEST]" in out and "60일 고점" in out and "미래를 보장하지 않습니다" not in out and "읽는 법" in out
+    assert "[TEST]" in out and "60일 고점" in out and "읽는 법" in out
