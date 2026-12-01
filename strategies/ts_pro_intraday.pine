@@ -1,7 +1,5 @@
 //@version=5
-strategy("TS Pro Intraday (US, 전체 시간)", "TS ID", overlay=true, initial_capital=10000, currency=currency.USD,
-     commission_type=strategy.commission.percent, commission_value=0.1, slippage=2,
-     pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false)
+strategy("TS Pro Intraday (US, 전체 시간)", "TS ID", overlay=true, initial_capital=10000, currency=currency.USD, commission_type=strategy.commission.percent, commission_value=0.1, slippage=2, pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false)
 
 // ===== 거래 시간 (뉴욕 시간). 프리·애프터는 차트의 '연장 거래시간'을 켜야 봉이 보인다 =====
 grpS = "거래 시간(뉴욕)"
@@ -93,7 +91,6 @@ if longSignal and qty >= 1
     tp := close + stopDist * rr
     strategy.entry("롱", strategy.long, qty=qty, limit=(isExt and extLimit) ? close : na)
     alert("[" + sessName + "] 매수 신호 " + syminfo.ticker + " 가격 " + str.tostring(close) + " 수량 " + str.tostring(qty) + " 손절 " + str.tostring(sl, "#.##") + " 익절 " + str.tostring(tp, "#.##"), alert.freq_once_per_bar_close)
-// 다음 봉에 체결되지 않은 지정가 진입은 취소한다
 if strategy.position_size == 0 and not longSignal
     strategy.cancel("롱")
 
