@@ -102,3 +102,23 @@ plot(strategy.position_size > 0 ? tp : na, "익절", color.green, style=plot.sty
 plotshape(enter, "BUY", shape.triangleup, location.belowbar, color.green, size=size.small, text="BUY", textcolor=color.white)
 bgcolor(isExt ? color.new(color.gray, 92) : na, title="시간외")
 bgcolor(dayStopped ? color.new(color.red, 88) : na, title="하루 손실 한도 도달")
+// 성적표: 전략 테스터를 못 열 때 차트 오른쪽 위에서 결과 확인
+var int firstT = time
+var table stats = table.new(position.top_right, 2, 7, bgcolor=color.new(color.black, 15), border_width=1)
+totT = strategy.closedtrades
+winR = totT > 0 ? strategy.wintrades / totT * 100 : na
+pfV = strategy.grossloss > 0 ? strategy.grossprofit / strategy.grossloss : na
+table.cell(stats, 0, 0, "시작일", text_color=color.white, text_size=size.small)
+table.cell(stats, 1, 0, str.format_time(firstT, "yyyy-MM-dd", ny), text_color=color.white, text_size=size.small)
+table.cell(stats, 0, 1, "순이익", text_color=color.white, text_size=size.small)
+table.cell(stats, 1, 1, str.tostring(strategy.netprofit, "#.##") + " (" + str.tostring(strategy.netprofit / strategy.initial_capital * 100, "#.##") + "%)", text_color=strategy.netprofit >= 0 ? color.lime : color.red, text_size=size.small)
+table.cell(stats, 0, 2, "거래 수", text_color=color.white, text_size=size.small)
+table.cell(stats, 1, 2, str.tostring(totT), text_color=color.white, text_size=size.small)
+table.cell(stats, 0, 3, "승률", text_color=color.white, text_size=size.small)
+table.cell(stats, 1, 3, str.tostring(winR, "#.#") + "%", text_color=color.white, text_size=size.small)
+table.cell(stats, 0, 4, "손익비(PF)", text_color=color.white, text_size=size.small)
+table.cell(stats, 1, 4, str.tostring(pfV, "#.##"), text_color=color.white, text_size=size.small)
+table.cell(stats, 0, 5, "최대 낙폭", text_color=color.white, text_size=size.small)
+table.cell(stats, 1, 5, str.tostring(strategy.max_drawdown, "#.##") + " (" + str.tostring(strategy.max_drawdown_percent, "#.##") + "%)", text_color=color.white, text_size=size.small)
+table.cell(stats, 0, 6, "보유 중", text_color=color.white, text_size=size.small)
+table.cell(stats, 1, 6, str.tostring(strategy.position_size), text_color=color.white, text_size=size.small)
