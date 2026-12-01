@@ -1,0 +1,92 @@
+//@version=5
+strategy("TS Pro Intraday (US)", "TS ID", overlay=true, initial_capital=10000, currency=currency.USD,
+     commission_type=strategy.commission.percent, commission_value=0.1, slippage=2,
+     pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false)
+
+// ===== 시간 (뉴욕 시간, 정규장 차트에서 사용) =====
+entrySess = input.session("0945-1530", "신규 진입 허용 시간")
+flatSess = input.session("1555-1600", "강제 청산 시간")
+inEntry = not na(time(timeframe.period, entrySess, "America/New_York"))
+inFlat = not na(time(timeframe.period, flatSess, "America/New_York"))
+
+// ===== 신호 (TS Pro: MACD 교차 + 0선 + 퍼센트) =====
+fastLen = input.int(12, "Fast EMA", minval=1)
+slowLen = input.int(26, "Slow EMA", minval=1)
+sigLen = input.int(9, "Signal EMA", minval=1)
+pctMin = input.float(0.10, "MACD % 기준(5분봉 시작값)", minval=0.0, step=0.01)
+zeroOn = input.bool(true, "0선 필터")
+
+// ===== 필터 =====
+useVwap = input.bool(true, "VWAP 위에서만 매수")
+useHtf = input.bool(true, "상위 봉 추세 필터")
+htfTf = input.timeframe("60", "상위 봉")
+htfLen = input.int(20, "상위 봉 EMA 길이", minval=1)
+volMult = input.float(1.2, "거래량 배수(20봉 평균 대비)", minval=0.0, step=0.1)
+
+// ===== 위험 관리 =====
+riskPct = input.float(0.5, "한 번에 잃을 수 있는 금액(자본 %)", minval=0.05, step=0.05)
+atrLen = input.int(14, "ATR 길이", minval=1)
+atrMult = input.float(1.5, "손절 거리(ATR 배수)", minval=0.1, step=0.1)
+rr = input.float(2.0, "익절 거리(손절 거리의 배수)", minval=0.1, step=0.1)
+maxTrades = input.int(3, "하루 최대 진입 횟수", minval=1)
+dailyLossPct = input.float(2.0, "하루 손실 한도(자본 %)", minval=0.1, step=0.1)
+exitOnSignal = input.bool(true, "MACD 하향 교차·VWAP 이탈 시 청산")
+
+// ===== 계산 =====
+macd = ta.ema(close, fastLen) - ta.ema(close, slowLen)
+signal = ta.ema(macd, sigLen)
+macdPct = close != 0 ? macd / close * 100 : 0.0
+bull = ta.crossover(macd, signal)
+bear = ta.crossunder(macd, signal)
+vwapV = ta.vwap(hlc3)
+htfEma = request.security(syminfo.tickerid, htfTf, ta.ema(close, htfLen)[1], lookahead=barmerge.lookahead_on)
+volOk = volume > ta.sma(volume, 20) * volMult
+atr = ta.atr(atrLen)
+
+// ===== 하루 단위 기록 =====
+newDay = dayofmonth(time, "America/New_York") != dayofmonth(time[1], "America/New_York")
+var float dayStartEq = strategy.initial_capital
+var int tradesToday = 0
+if newDay
+    dayStartEq := strategy.equity
+    tradesToday := 0
+if strategy.opentrades > strategy.opentrades[1]
+    tradesToday += 1
+dayStopped = (strategy.equity - dayStartEq) / dayStartEq * 100 <= -dailyLossPct
+
+// ===== 진입 =====
+passPct = math.abs(macdPct) >= pctMin
+passZero = not zeroOn or macd > 0
+passVwap = not useVwap or close > vwapV
+passHtf = not useHtf or close > htfEma
+longSignal = timeframe.isintraday and inEntry and bull and passPct and passZero and passVwap and passHtf and volOk and tradesToday < maxTrades and not dayStopped and strategy.position_size == 0
+
+stopDist = atr * atrMult
+qtyRisk = stopDist > 0 ? math.floor(strategy.equity * riskPct / 100 / stopDist) : 0
+qtyCap = math.floor(strategy.equity / close)
+qty = math.max(math.min(qtyRisk, qtyCap), 0)
+
+var float sl = na
+var float tp = na
+if longSignal and qty >= 1
+    sl := close - stopDist
+    tp := close + stopDist * rr
+    strategy.entry("롱", strategy.long, qty=qty)
+    alert("매수 신호 " + syminfo.ticker + " 가격 " + str.tostring(close) + " 손절 " + str.tostring(sl, "#.##") + " 익절 " + str.tostring(tp, "#.##"), alert.freq_once_per_bar_close)
+
+// ===== 청산 =====
+if strategy.position_size > 0
+    strategy.exit("손절/익절", "롱", stop=sl, limit=tp)
+if strategy.position_size > 0 and exitOnSignal and (bear or close < vwapV)
+    strategy.close("롱", comment="신호 청산")
+    alert("청산 신호 " + syminfo.ticker + " 가격 " + str.tostring(close), alert.freq_once_per_bar_close)
+if inFlat and strategy.position_size != 0
+    strategy.close_all(comment="장마감 청산")
+
+// ===== 표시 =====
+plot(vwapV, "VWAP", color.orange)
+plot(useHtf ? htfEma : na, "상위 봉 EMA", color.aqua)
+plot(strategy.position_size > 0 ? sl : na, "손절", color.red, style=plot.style_linebr)
+plot(strategy.position_size > 0 ? tp : na, "익절", color.green, style=plot.style_linebr)
+plotshape(longSignal and qty >= 1, "BUY", shape.triangleup, location.belowbar, color.green, size=size.small, text="BUY", textcolor=color.white)
+bgcolor(dayStopped ? color.new(color.red, 90) : na, title="하루 손실 한도 도달")
