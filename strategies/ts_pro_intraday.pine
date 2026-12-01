@@ -1,4 +1,4 @@
-//@version=5
+//@version=6
 strategy("TS Pro Intraday (US, 전체 시간)", "TS ID", overlay=true, initial_capital=10000, currency=currency.USD, commission_type=strategy.commission.percent, commission_value=0.1, slippage=2, pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false)
 
 // 휴대폰 편집기의 자동 들여쓰기에 깨지지 않도록 if 블록 없이 작성했다(모든 줄이 왼쪽 끝에서 시작)
@@ -85,7 +85,8 @@ var float sl = na
 var float tp = na
 sl := enter ? close - stopDist : sl
 tp := enter ? close + stopDist * rr : tp
-strategy.entry("롱", strategy.long, qty=math.max(qty, 1), when=enter, alert_message="매수 " + syminfo.ticker + " 손절 " + str.tostring(sl, "#.##") + " 익절 " + str.tostring(tp, "#.##"))
+// v6에는 when= 이 없어서, 신호가 없을 때는 도달할 수 없는 가격(현재가의 100배)에 매수 대기 주문을 두고, 신호가 나면 현재가보다 낮은 가격으로 바꿔 다음 봉에 바로 사게 한다
+strategy.entry("롱", strategy.long, qty=math.max(qty, 1), stop=enter ? close * 0.5 : close * 100, alert_message="매수 " + syminfo.ticker + " 손절 " + str.tostring(sl, "#.##") + " 익절 " + str.tostring(tp, "#.##"))
 
 // ===== 청산 =====
 // 신호 청산·마감 청산은 손절가를 현재가보다 훨씬 위로 올려 다음 봉에 바로 팔리게 한다(롱의 손절 주문은 가격이 그보다 낮으면 즉시 체결)
