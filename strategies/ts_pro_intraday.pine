@@ -1,13 +1,14 @@
 //@version=5
 strategy("TS Pro Intraday (US, 전체 시간)", "TS ID", overlay=true, initial_capital=10000, currency=currency.USD, commission_type=strategy.commission.percent, commission_value=0.1, slippage=2, pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false)
 
+// 휴대폰 편집기의 자동 들여쓰기에 깨지지 않도록 if 블록 없이 작성했다(모든 줄이 왼쪽 끝에서 시작)
+
 // ===== 거래 시간 (뉴욕 시간). 프리·애프터는 차트의 '연장 거래시간'을 켜야 봉이 보인다 =====
 grpS = "거래 시간(뉴욕)"
 allowPre = input.bool(true, "프리마켓 04:00-09:30", group=grpS)
 allowReg = input.bool(true, "정규장 09:30-16:00", group=grpS)
 allowPost = input.bool(true, "애프터마켓 16:00-20:00", group=grpS)
 skipOpen = input.int(15, "정규장 시작 후 진입 금지(분)", minval=0, group=grpS)
-
 ny = "America/New_York"
 nowMin = hour(time, ny) * 60 + minute(time, ny)
 inPre = nowMin >= 4 * 60 and nowMin < 9 * 60 + 30
@@ -41,7 +42,6 @@ volMult = input.float(1.2, "거래량 배수(20봉 평균 대비)", minval=0.0, 
 grpR = "위험 관리"
 riskPct = input.float(0.5, "한 번에 잃을 수 있는 금액(자본 %)", minval=0.05, step=0.05, group=grpR)
 extMult = input.float(0.5, "시간외 수량 배수", minval=0.0, maxval=1.0, step=0.1, group=grpR)
-extLimit = input.bool(true, "시간외는 지정가 진입(직전 종가)", group=grpR)
 atrLen = input.int(14, "ATR 길이", minval=1, group=grpR)
 atrMult = input.float(1.5, "손절 거리(ATR 배수)", minval=0.1, step=0.1, group=grpR)
 rr = input.float(2.0, "익절 거리(손절 거리의 배수)", minval=0.1, step=0.1, group=grpR)
@@ -64,11 +64,9 @@ atr = ta.atr(atrLen)
 newDay = dayofmonth(time, ny) != dayofmonth(time[1], ny)
 var float dayStartEq = strategy.initial_capital
 var int tradesToday = 0
-if newDay
-    dayStartEq := strategy.equity
-    tradesToday := 0
-if strategy.opentrades > strategy.opentrades[1]
-    tradesToday += 1
+dayStartEq := newDay ? strategy.equity : dayStartEq
+tradesToday := newDay ? 0 : tradesToday
+tradesToday := strategy.opentrades > strategy.opentrades[1] ? tradesToday + 1 : tradesToday
 dayStopped = (strategy.equity - dayStartEq) / dayStartEq * 100 <= -dailyLossPct
 
 // ===== 진입 =====
@@ -77,37 +75,29 @@ passZero = not zeroOn or macd > 0
 passVwap = not useVwap or (isExt and not useVwapExt) or close > vwapV
 passHtf = not useHtf or close > htfEma
 longSignal = timeframe.isintraday and inEntry and bull and passPct and passZero and passVwap and passHtf and volOk and tradesToday < maxTrades and not dayStopped and strategy.position_size == 0
-
 stopDist = atr * atrMult
 qtyRisk = stopDist > 0 ? math.floor(strategy.equity * riskPct / 100 / stopDist) : 0
 qtyCap = math.floor(strategy.equity / close)
 qtyBase = math.max(math.min(qtyRisk, qtyCap), 0)
 qty = isExt ? math.floor(qtyBase * extMult) : qtyBase
-
+enter = longSignal and qty >= 1
 var float sl = na
 var float tp = na
-if longSignal and qty >= 1
-    sl := close - stopDist
-    tp := close + stopDist * rr
-    strategy.entry("롱", strategy.long, qty=qty, limit=(isExt and extLimit) ? close : na)
-    alert("[" + sessName + "] 매수 신호 " + syminfo.ticker + " 가격 " + str.tostring(close) + " 수량 " + str.tostring(qty) + " 손절 " + str.tostring(sl, "#.##") + " 익절 " + str.tostring(tp, "#.##"), alert.freq_once_per_bar_close)
-if strategy.position_size == 0 and not longSignal
-    strategy.cancel("롱")
+sl := enter ? close - stopDist : sl
+tp := enter ? close + stopDist * rr : tp
+strategy.entry("롱", strategy.long, qty=math.max(qty, 1), when=enter, alert_message="매수 " + syminfo.ticker + " 손절 " + str.tostring(sl, "#.##") + " 익절 " + str.tostring(tp, "#.##"))
 
 // ===== 청산 =====
-if strategy.position_size > 0
-    strategy.exit("손절/익절", "롱", stop=sl, limit=tp)
-if strategy.position_size > 0 and exitOnSignal and (bear or (not isExt and close < vwapV))
-    strategy.close("롱", comment="신호 청산")
-    alert("[" + sessName + "] 청산 신호 " + syminfo.ticker + " 가격 " + str.tostring(close), alert.freq_once_per_bar_close)
-if flatNow and strategy.position_size != 0
-    strategy.close_all(comment="마감 청산")
+// 신호 청산·마감 청산은 손절가를 현재가보다 훨씬 위로 올려 다음 봉에 바로 팔리게 한다(롱의 손절 주문은 가격이 그보다 낮으면 즉시 체결)
+exitSig = strategy.position_size > 0 and exitOnSignal and (bear or (not isExt and close < vwapV))
+forceOut = flatNow or exitSig
+strategy.exit("청산", "롱", stop=forceOut ? close * 100 : sl, limit=forceOut ? na : tp, alert_message="청산 " + syminfo.ticker)
 
 // ===== 표시 =====
 plot(vwapV, "VWAP", color.orange)
 plot(useHtf ? htfEma : na, "상위 봉 EMA", color.aqua)
 plot(strategy.position_size > 0 ? sl : na, "손절", color.red, style=plot.style_linebr)
 plot(strategy.position_size > 0 ? tp : na, "익절", color.green, style=plot.style_linebr)
-plotshape(longSignal and qty >= 1, "BUY", shape.triangleup, location.belowbar, color.green, size=size.small, text="BUY", textcolor=color.white)
+plotshape(enter, "BUY", shape.triangleup, location.belowbar, color.green, size=size.small, text="BUY", textcolor=color.white)
 bgcolor(isExt ? color.new(color.gray, 92) : na, title="시간외")
 bgcolor(dayStopped ? color.new(color.red, 88) : na, title="하루 손실 한도 도달")
