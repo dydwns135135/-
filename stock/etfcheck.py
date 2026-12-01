@@ -11,18 +11,48 @@ import numpy as np
 import pandas as pd
 
 HORIZONS = (5, 10, 20)
-SPLIT_JUMP = 0.45       # 하루 변동이 이 값을 넘으면 액면분할·병합 등 데이터 문제로 보고 제외한다
+SPLIT_JUMP = 0.45       # 하루 변동이 이 값을 넘는 날만 분할·병합 후보로 살펴본다
 BOUNCE, BELOW_HIGH = 0.10, 0.20
 
 
-def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
-    """종가 하루 변동이 45%를 넘는 날(분할·병합 오류 가능)을 만나면 그 앞 구간을 버리고 이후만 쓴다. 반환: (정리된 표, 버린 날 수)."""
-    r = df["close"].pct_change().abs()
-    bad = r[r > SPLIT_JUMP]
-    if bad.empty:
-        return df, 0
-    cut = bad.index[-1]
-    return df[df.index >= cut], int((df.index < cut).sum())
+SPLIT_MAX = 100
+
+
+def _tol(n: int) -> float:
+    """정수 배에서 허용하는 오차. 2배는 실제 -50%·+100% 급변과 겹치기 쉬워 좁게, 큰 배율일수록 넓게(분할 당일의 실제 등락을 감안)."""
+    return 0.04 if n == 2 else 0.08 if n == 3 else 0.12
+
+
+def _split_factor(ratio: float):
+    """하루 가격 비율이 정수 배에 가까우면 그 배율(역분할이면 n, 분할이면 1/n), 아니면 None. 3배 ETF의 실제 급등락(예: +60%)은 걸리지 않는다."""
+    best = None
+    for n in range(2, SPLIT_MAX + 1):
+        err = abs(ratio / n - 1) if ratio > 1 else abs(ratio * n - 1)
+        if err <= _tol(n) and (best is None or err < best[0]):
+            best = (err, float(n) if ratio > 1 else 1.0 / n)
+    return best[1] if best else None
+
+
+def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
+    """하루 변동이 45%를 넘고 가격 비율이 정수 배에 가까운 날을 액면분할·병합으로 보고, 그 이전 가격을 보정해 전체 기간을 쓴다.
+    반환: (보정된 표, [(날짜, 비율, 이전 가격에 곱한 값), ...]). 실제 큰 급등락은 건드리지 않는다."""
+    c = df["close"]
+    ratio = c / c.shift(1)
+    events = []
+    for d, r in ratio[(ratio - 1).abs() > SPLIT_JUMP].items():
+        f = _split_factor(float(r))
+        if f is not None:
+            events.append((d, float(r), f))
+    if not events:
+        return df, []
+    adj = pd.Series(1.0, index=df.index)
+    for d, _, f in events:
+        adj[df.index < d] *= f
+    out = df.copy()
+    for col in ("open", "high", "low", "close"):
+        if col in out:
+            out[col] = out[col] * adj
+    return out, events
 
 
 def snapshot(df: pd.DataFrame) -> dict:
@@ -59,13 +89,15 @@ def _fmt(s: pd.Series) -> str:
     return f"평균 {s.mean():+.1%} · 중앙값 {s.median():+.1%} · 이긴 비율 {(s > 0).mean():.0%} · 최악 {s.min():+.1%} (n={len(s)})"
 
 
-def report(symbol: str, df: pd.DataFrame, dropped: int = 0) -> str:
+def report(symbol: str, df: pd.DataFrame, events=None) -> str:
     s = snapshot(df)
     c = df["close"]
-    lines = [f"[{symbol}] {df.index[0]:%Y-%m-%d} ~ {s['date']:%Y-%m-%d} ({s['n']}거래일)" + (f" · 분할·병합 의심으로 앞 {dropped}일 제외" if dropped else ""),
+    lines = [f"[{symbol}] {df.index[0]:%Y-%m-%d} ~ {s['date']:%Y-%m-%d} ({s['n']}거래일)",
              f"종가 {s['close']:,.2f} · 하루 {s['r1']:+.1%} · 5일 {s['r5']:+.1%} · 20일 {s['r20']:+.1%}",
              f"60일 고점 대비 {s['from_hi60']:+.1%} · 20일 저점 대비 {s['from_lo20']:+.1%} · 20일선 {'위' if s['above20'] else '아래'} · 60일선 {'위' if s['above60'] else '아래'} · 20일 변동성(연율) {s['vol20']:.0%}",
              "최근 12거래일: " + ", ".join(f"{d:%m/%d} {v:+.1%}" for d, v in c.pct_change().tail(12).items())]
+    if events:
+        lines.append("분할·병합으로 보정한 날: " + ", ".join(f"{d:%Y-%m-%d}(가격 {r:.3g}배)" for d, r, _ in events) + "  ※ 실제 급락이 오인됐다면 알려주세요")
     ev = bounce_events(df)
     base = {h: (c.shift(-h) / c - 1) for h in HORIZONS}
     lines.append(f"\n조건: 60일 고점보다 {BELOW_HIGH:.0%} 이상 낮고, 20일 저점에서 {BOUNCE:.0%} 이상 반등한 날(겹치지 않게)")
@@ -91,8 +123,8 @@ def main(argv=None):
     for sym in syms:
         try:
             df = fetch_naver_us(sym, span=3800, keep=2700)
-            df, dropped = clean(df)
-            out.append(report(sym, df, dropped))
+            df, events = clean(df)
+            out.append(report(sym, df, events))
         except Exception as e:
             out.append(f"[{sym}] 데이터를 받지 못했습니다: {type(e).__name__} {str(e)[:160]}")
     text = "\n\n".join(out) + "\n\n※ 과거 결과이며 미래를 보장하지 않습니다. 투자 권유가 아닙니다."
