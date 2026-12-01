@@ -1,5 +1,5 @@
 //@version=6
-strategy("TS Pro Intraday (US, 전체 시간)", "TS ID", overlay=true, initial_capital=10000, currency=currency.USD, commission_type=strategy.commission.percent, commission_value=0.1, slippage=2, pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false)
+strategy("TS Pro Intraday (US, 전체 시간, 롱=SOXL 숏=SOXS)", "TS ID", overlay=true, initial_capital=10000, currency=currency.USD, commission_type=strategy.commission.percent, commission_value=0.1, slippage=2, pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false)
 
 // 휴대폰 편집기의 자동 들여쓰기에 깨지지 않도록 if 블록 없이 작성했다(모든 줄이 왼쪽 끝에서 시작)
 
@@ -19,8 +19,11 @@ preOk = inPre and nowMin < 9 * 60 + 25
 regOk = inReg and nowMin >= 9 * 60 + 30 + skipOpen and nowMin < 15 * 60 + 30
 postOk = inPost and nowMin < 19 * 60 + 30
 inEntry = (allowPre and preOk) or (allowReg and regOk) or (allowPost and postOk)
-lastMin = allowPost ? 19 * 60 + 55 : 15 * 60 + 55
-flatNow = nowMin >= lastMin
+// 마감 정리: 다음 봉이 그날 마지막 봉이면 이번 봉에서 청산 주문을 내서 마지막 봉 시가에 정리한다(봉 길이와 상관없이 밤을 넘기지 않게)
+endMin = allowPost ? 20 * 60 : 16 * 60
+tfMin = timeframe.in_seconds() / 60
+closeMin = hour(time_close, ny) * 60 + minute(time_close, ny)
+flatNow = closeMin + tfMin >= endMin
 sessName = inPre ? "프리" : inPost ? "애프터" : "정규"
 
 // ===== 신호 (TS Pro: MACD 교차 + 0선 + 퍼센트) =====
@@ -38,6 +41,11 @@ htfTf = input.timeframe("60", "상위 봉")
 htfLen = input.int(20, "상위 봉 EMA 길이", minval=1)
 volMult = input.float(1.2, "거래량 배수(20봉 평균 대비)", minval=0.0, step=0.1)
 
+// ===== 방향 =====
+grpD = "방향(SOXL 차트 기준)"
+allowLong = input.bool(true, "롱 신호 (SOXL 매수)", group=grpD)
+allowShort = input.bool(true, "숏 신호 (SOXS 매수 대신 SOXL 숏으로 근사)", group=grpD)
+
 // ===== 위험 관리 =====
 grpR = "위험 관리"
 riskPct = input.float(0.5, "한 번에 잃을 수 있는 금액(자본 %)", minval=0.05, step=0.05, group=grpR)
@@ -47,7 +55,7 @@ atrMult = input.float(1.5, "손절 거리(ATR 배수)", minval=0.1, step=0.1, gr
 rr = input.float(2.0, "익절 거리(손절 거리의 배수)", minval=0.1, step=0.1, group=grpR)
 maxTrades = input.int(4, "하루 최대 진입 횟수(전체 시간 합계)", minval=1, group=grpR)
 dailyLossPct = input.float(2.0, "하루 손실 한도(자본 %)", minval=0.1, step=0.1, group=grpR)
-exitOnSignal = input.bool(true, "MACD 하향 교차·VWAP 이탈 시 청산", group=grpR)
+exitOnSignal = input.bool(true, "반대 MACD 교차·VWAP 이탈 시 청산", group=grpR)
 
 // ===== 계산 =====
 macd = ta.ema(close, fastLen) - ta.ema(close, slowLen)
@@ -74,32 +82,44 @@ passPct = math.abs(macdPct) >= pctMin
 passZero = not zeroOn or macd > 0
 passVwap = not useVwap or (isExt and not useVwapExt) or close > vwapV
 passHtf = not useHtf or close > htfEma
-longSignal = timeframe.isintraday and inEntry and bull and passPct and passZero and passVwap and passHtf and volOk and tradesToday < maxTrades and not dayStopped and strategy.position_size == 0
+canTrade = timeframe.isintraday and inEntry and not flatNow and volOk and passPct and tradesToday < maxTrades and not dayStopped and strategy.position_size == 0
+longSignal = allowLong and canTrade and bull and passZero and passVwap and passHtf
+passZeroS = not zeroOn or macd < 0
+passVwapS = not useVwap or (isExt and not useVwapExt) or close < vwapV
+passHtfS = not useHtf or close < htfEma
+shortSignal = allowShort and canTrade and bear and passZeroS and passVwapS and passHtfS
 stopDist = atr * atrMult
 qtyRisk = stopDist > 0 ? math.floor(strategy.equity * riskPct / 100 / stopDist) : 0
 qtyCap = math.floor(strategy.equity / close)
 qtyBase = math.max(math.min(qtyRisk, qtyCap), 0)
 qty = isExt ? math.floor(qtyBase * extMult) : qtyBase
 enter = longSignal and qty >= 1
+enterS = shortSignal and qty >= 1
 var float sl = na
 var float tp = na
-sl := enter ? close - stopDist : sl
-tp := enter ? close + stopDist * rr : tp
+sl := enter ? close - stopDist : enterS ? close + stopDist : sl
+tp := enter ? close + stopDist * rr : enterS ? close - stopDist * rr : tp
 // v6에는 when= 이 없어서, 신호가 없을 때는 도달할 수 없는 가격(현재가의 100배)에 매수 대기 주문을 두고, 신호가 나면 현재가보다 낮은 가격으로 바꿔 다음 봉에 바로 사게 한다
-strategy.entry("롱", strategy.long, qty=math.max(qty, 1), stop=enter ? close * 0.5 : close * 100, alert_message="매수 " + syminfo.ticker + " 손절 " + str.tostring(sl, "#.##") + " 익절 " + str.tostring(tp, "#.##"))
+strategy.entry("롱", strategy.long, qty=math.max(qty, 1), stop=enter ? close * 0.5 : close * 100, alert_message="롱: SOXL 매수 / SOXL 기준 손절 " + str.tostring(sl, "#.##") + " 익절 " + str.tostring(tp, "#.##"))
+// 숏도 같은 방식: 신호가 없을 때는 도달할 수 없는 낮은 가격(현재가의 1%)에 대기, 신호가 나면 현재가보다 높은 가격으로 바꿔 다음 봉에 바로 체결
+strategy.entry("숏", strategy.short, qty=math.max(qty, 1), stop=enterS ? close * 100 : close * 0.01, alert_message="숏: SOXS 매수 / SOXL 기준 손절 " + str.tostring(sl, "#.##") + " 익절 " + str.tostring(tp, "#.##"))
 
 // ===== 청산 =====
 // 신호 청산·마감 청산은 손절가를 현재가보다 훨씬 위로 올려 다음 봉에 바로 팔리게 한다(롱의 손절 주문은 가격이 그보다 낮으면 즉시 체결)
 exitSig = strategy.position_size > 0 and exitOnSignal and (bear or (not isExt and close < vwapV))
 forceOut = flatNow or exitSig
-strategy.exit("청산", "롱", stop=forceOut ? close * 100 : sl, limit=forceOut ? na : tp, alert_message="청산 " + syminfo.ticker)
+strategy.exit("청산", "롱", stop=forceOut ? close * 100 : sl, limit=forceOut ? na : tp, alert_message="청산: SOXL 매도")
+exitSigS = strategy.position_size < 0 and exitOnSignal and (bull or (not isExt and close > vwapV))
+forceOutS = flatNow or exitSigS
+strategy.exit("청산S", "숏", stop=forceOutS ? close * 0.01 : sl, limit=forceOutS ? na : tp, alert_message="청산: SOXS 매도")
 
 // ===== 표시 =====
 plot(vwapV, "VWAP", color.orange)
 plot(useHtf ? htfEma : na, "상위 봉 EMA", color.aqua)
-plot(strategy.position_size > 0 ? sl : na, "손절", color.red, style=plot.style_linebr)
-plot(strategy.position_size > 0 ? tp : na, "익절", color.green, style=plot.style_linebr)
+plot(strategy.position_size != 0 ? sl : na, "손절", color.red, style=plot.style_linebr)
+plot(strategy.position_size != 0 ? tp : na, "익절", color.green, style=plot.style_linebr)
 plotshape(enter, "BUY", shape.triangleup, location.belowbar, color.green, size=size.small, text="BUY", textcolor=color.white)
+plotshape(enterS, "SOXS", shape.triangledown, location.abovebar, color.red, size=size.small, text="SOXS", textcolor=color.white)
 bgcolor(isExt ? color.new(color.gray, 92) : na, title="시간외")
 bgcolor(dayStopped ? color.new(color.red, 88) : na, title="하루 손실 한도 도달")
 // 성적표: 전략 테스터를 못 열 때 차트 오른쪽 위에서 결과 확인
@@ -120,5 +140,5 @@ table.cell(stats, 0, 4, "손익비(PF)", text_color=color.white, text_size=size.
 table.cell(stats, 1, 4, str.tostring(pfV, "#.##"), text_color=color.white, text_size=size.small)
 table.cell(stats, 0, 5, "최대 낙폭", text_color=color.white, text_size=size.small)
 table.cell(stats, 1, 5, str.tostring(strategy.max_drawdown, "#.##") + " (" + str.tostring(strategy.max_drawdown_percent, "#.##") + "%)", text_color=color.white, text_size=size.small)
-table.cell(stats, 0, 6, "보유 중", text_color=color.white, text_size=size.small)
+table.cell(stats, 0, 6, "보유 중(+롱 -숏)", text_color=color.white, text_size=size.small)
 table.cell(stats, 1, 6, str.tostring(strategy.position_size), text_color=color.white, text_size=size.small)
