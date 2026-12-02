@@ -23,7 +23,7 @@ inEntry = (allowPre and preOk) or (allowReg and regOk) or (allowPost and postOk)
 endMin = allowPost ? 20 * 60 : 16 * 60
 tfMin = timeframe.in_seconds() / 60
 closeMin = hour(time_close, ny) * 60 + minute(time_close, ny)
-dayFlat = input.bool(true, "당일 청산(밤 넘기지 않기)", group=grpS)
+dayFlat = input.bool(false, "당일 청산(밤 넘기지 않기)", group=grpS)
 flatNow = dayFlat and closeMin + tfMin >= endMin
 sessName = inPre ? "프리" : inPost ? "애프터" : "정규"
 
@@ -32,7 +32,7 @@ fastLen = input.int(12, "Fast EMA", minval=1)
 slowLen = input.int(26, "Slow EMA", minval=1)
 sigLen = input.int(9, "Signal EMA", minval=1)
 pctMin = input.float(0.10, "MACD % 기준(5분봉 시작값)", minval=0.0, step=0.01)
-zeroOn = input.bool(true, "0선 필터")
+zeroOn = input.bool(false, "0선 필터")
 
 // ===== 필터 =====
 useVwap = input.bool(true, "VWAP 위에서만 매수")
@@ -56,7 +56,7 @@ atrMult = input.float(1.5, "손절 거리(ATR 배수)", minval=0.1, step=0.1, gr
 rr = input.float(2.0, "익절 거리(손절 거리의 배수)", minval=0.1, step=0.1, group=grpR)
 maxTrades = input.int(4, "하루 최대 진입 횟수(전체 시간 합계)", minval=1, group=grpR)
 dailyLossPct = input.float(2.0, "하루 손실 한도(자본 %)", minval=0.1, step=0.1, group=grpR)
-exitOnSignal = input.bool(true, "반대 MACD 교차·VWAP 이탈 시 청산", group=grpR)
+exitOnSignal = input.bool(false, "반대 MACD 교차·VWAP 이탈 시 청산", group=grpR)
 
 // ===== 계산 =====
 macd = ta.ema(close, fastLen) - ta.ema(close, slowLen)
