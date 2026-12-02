@@ -135,7 +135,7 @@ bgcolor(dayStopped ? color.new(color.red, 88) : na, title="하루 손실 한도 
 // 성적표: 전략 테스터를 못 열 때 차트 오른쪽 위에서 결과 확인
 var int firstT = time
 // 기록 구간: 이 날짜 이후에 청산된 거래만 따로 센다(무료 계정은 오래된 봉이 밀려나 누적 숫자가 바뀌기 때문)
-recStart = input.time(timestamp("America/New_York", 2026, 12, 2, 0, 0), "기록 시작일(이후 거래만 따로 집계)")
+recStart = input.time(timestamp("02 Dec 2026 00:00 -0500"), "기록 시작일(이후 거래만 따로 집계)")
 newClose = strategy.closedtrades > nz(strategy.closedtrades[1])
 lastP = strategy.netprofit - nz(strategy.netprofit[1])
 inRec = newClose and time >= recStart
