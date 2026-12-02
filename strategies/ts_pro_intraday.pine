@@ -1,7 +1,7 @@
-//@version=5
-strategy("TS Pro Intraday (US, 전체 시간)", "TS ID", overlay=true, initial_capital=10000, currency=currency.USD,
-     commission_type=strategy.commission.percent, commission_value=0.1, slippage=2,
-     pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false)
+//@version=6
+strategy("TS Pro Intraday (US, 전체 시간, 롱=SOXL 숏=SOXS)", "TS ID", overlay=true, initial_capital=10000, currency=currency.USD, commission_type=strategy.commission.percent, commission_value=0.1, slippage=2, pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false)
+
+// 휴대폰 편집기의 자동 들여쓰기에 깨지지 않도록 if 블록 없이 작성했다(모든 줄이 왼쪽 끝에서 시작)
 
 // ===== 거래 시간 (뉴욕 시간). 프리·애프터는 차트의 '연장 거래시간'을 켜야 봉이 보인다 =====
 grpS = "거래 시간(뉴욕)"
@@ -9,7 +9,6 @@ allowPre = input.bool(true, "프리마켓 04:00-09:30", group=grpS)
 allowReg = input.bool(true, "정규장 09:30-16:00", group=grpS)
 allowPost = input.bool(true, "애프터마켓 16:00-20:00", group=grpS)
 skipOpen = input.int(15, "정규장 시작 후 진입 금지(분)", minval=0, group=grpS)
-
 ny = "America/New_York"
 nowMin = hour(time, ny) * 60 + minute(time, ny)
 inPre = nowMin >= 4 * 60 and nowMin < 9 * 60 + 30
@@ -20,8 +19,12 @@ preOk = inPre and nowMin < 9 * 60 + 25
 regOk = inReg and nowMin >= 9 * 60 + 30 + skipOpen and nowMin < 15 * 60 + 30
 postOk = inPost and nowMin < 19 * 60 + 30
 inEntry = (allowPre and preOk) or (allowReg and regOk) or (allowPost and postOk)
-lastMin = allowPost ? 19 * 60 + 55 : 15 * 60 + 55
-flatNow = nowMin >= lastMin
+// 마감 정리: 다음 봉이 그날 마지막 봉이면 이번 봉에서 청산 주문을 내서 마지막 봉 시가에 정리한다(봉 길이와 상관없이 밤을 넘기지 않게)
+endMin = allowPost ? 20 * 60 : 16 * 60
+tfMin = timeframe.in_seconds() / 60
+closeMin = hour(time_close, ny) * 60 + minute(time_close, ny)
+dayFlat = input.bool(false, "당일 청산(밤 넘기지 않기)", group=grpS)
+flatNow = dayFlat and closeMin + tfMin >= endMin
 sessName = inPre ? "프리" : inPost ? "애프터" : "정규"
 
 // ===== 신호 (TS Pro: MACD 교차 + 0선 + 퍼센트) =====
@@ -29,7 +32,7 @@ fastLen = input.int(12, "Fast EMA", minval=1)
 slowLen = input.int(26, "Slow EMA", minval=1)
 sigLen = input.int(9, "Signal EMA", minval=1)
 pctMin = input.float(0.10, "MACD % 기준(5분봉 시작값)", minval=0.0, step=0.01)
-zeroOn = input.bool(true, "0선 필터")
+zeroOn = input.bool(false, "0선 필터")
 
 // ===== 필터 =====
 useVwap = input.bool(true, "VWAP 위에서만 매수")
@@ -39,17 +42,21 @@ htfTf = input.timeframe("60", "상위 봉")
 htfLen = input.int(20, "상위 봉 EMA 길이", minval=1)
 volMult = input.float(1.2, "거래량 배수(20봉 평균 대비)", minval=0.0, step=0.1)
 
+// ===== 방향 =====
+grpD = "방향(SOXL 차트 기준)"
+allowLong = input.bool(true, "롱 신호 (SOXL 매수)", group=grpD)
+allowShort = input.bool(true, "숏 신호 (SOXS 매수 대신 SOXL 숏으로 근사)", group=grpD)
+
 // ===== 위험 관리 =====
 grpR = "위험 관리"
 riskPct = input.float(0.5, "한 번에 잃을 수 있는 금액(자본 %)", minval=0.05, step=0.05, group=grpR)
 extMult = input.float(0.5, "시간외 수량 배수", minval=0.0, maxval=1.0, step=0.1, group=grpR)
-extLimit = input.bool(true, "시간외는 지정가 진입(직전 종가)", group=grpR)
 atrLen = input.int(14, "ATR 길이", minval=1, group=grpR)
 atrMult = input.float(1.5, "손절 거리(ATR 배수)", minval=0.1, step=0.1, group=grpR)
 rr = input.float(2.0, "익절 거리(손절 거리의 배수)", minval=0.1, step=0.1, group=grpR)
 maxTrades = input.int(4, "하루 최대 진입 횟수(전체 시간 합계)", minval=1, group=grpR)
 dailyLossPct = input.float(2.0, "하루 손실 한도(자본 %)", minval=0.1, step=0.1, group=grpR)
-exitOnSignal = input.bool(true, "MACD 하향 교차·VWAP 이탈 시 청산", group=grpR)
+exitOnSignal = input.bool(false, "반대 MACD 교차·VWAP 이탈 시 청산", group=grpR)
 
 // ===== 계산 =====
 macd = ta.ema(close, fastLen) - ta.ema(close, slowLen)
@@ -66,11 +73,9 @@ atr = ta.atr(atrLen)
 newDay = dayofmonth(time, ny) != dayofmonth(time[1], ny)
 var float dayStartEq = strategy.initial_capital
 var int tradesToday = 0
-if newDay
-    dayStartEq := strategy.equity
-    tradesToday := 0
-if strategy.opentrades > strategy.opentrades[1]
-    tradesToday += 1
+dayStartEq := newDay ? strategy.equity : dayStartEq
+tradesToday := newDay ? 0 : tradesToday
+tradesToday := strategy.opentrades > strategy.opentrades[1] ? tradesToday + 1 : tradesToday
 dayStopped = (strategy.equity - dayStartEq) / dayStartEq * 100 <= -dailyLossPct
 
 // ===== 진입 =====
@@ -78,39 +83,100 @@ passPct = math.abs(macdPct) >= pctMin
 passZero = not zeroOn or macd > 0
 passVwap = not useVwap or (isExt and not useVwapExt) or close > vwapV
 passHtf = not useHtf or close > htfEma
-longSignal = timeframe.isintraday and inEntry and bull and passPct and passZero and passVwap and passHtf and volOk and tradesToday < maxTrades and not dayStopped and strategy.position_size == 0
-
+canTrade = timeframe.isintraday and inEntry and not flatNow and volOk and passPct and tradesToday < maxTrades and not dayStopped and strategy.position_size == 0
+longSignal = allowLong and canTrade and bull and passZero and passVwap and passHtf
+passZeroS = not zeroOn or macd < 0
+passVwapS = not useVwap or (isExt and not useVwapExt) or close < vwapV
+passHtfS = not useHtf or close < htfEma
+shortSignal = allowShort and canTrade and bear and passZeroS and passVwapS and passHtfS
 stopDist = atr * atrMult
 qtyRisk = stopDist > 0 ? math.floor(strategy.equity * riskPct / 100 / stopDist) : 0
 qtyCap = math.floor(strategy.equity / close)
 qtyBase = math.max(math.min(qtyRisk, qtyCap), 0)
 qty = isExt ? math.floor(qtyBase * extMult) : qtyBase
-
+enter = longSignal and qty >= 1
+enterS = shortSignal and qty >= 1
 var float sl = na
 var float tp = na
-if longSignal and qty >= 1
-    sl := close - stopDist
-    tp := close + stopDist * rr
-    strategy.entry("롱", strategy.long, qty=qty, limit=(isExt and extLimit) ? close : na)
-    alert("[" + sessName + "] 매수 신호 " + syminfo.ticker + " 가격 " + str.tostring(close) + " 수량 " + str.tostring(qty) + " 손절 " + str.tostring(sl, "#.##") + " 익절 " + str.tostring(tp, "#.##"), alert.freq_once_per_bar_close)
-// 다음 봉에 체결되지 않은 지정가 진입은 취소한다
-if strategy.position_size == 0 and not longSignal
-    strategy.cancel("롱")
+sl := enter ? close - stopDist : enterS ? close + stopDist : sl
+tp := enter ? close + stopDist * rr : enterS ? close - stopDist * rr : tp
+// 손절·익절 거리를 %로(신호 봉 종가 기준). 숏은 SOXS 기준으로 바꿔 적는다: SOXL +x%면 SOXS 약 -x%
+distPct = close > 0 ? stopDist / close * 100 : na
+var float slPct = na
+var float tpPct = na
+var string lastSide = "-"
+slPct := enter or enterS ? distPct : slPct
+tpPct := enter or enterS ? distPct * rr : tpPct
+lastSide := enter ? "SOXL 매수" : enterS ? "SOXS 매수" : lastSide
+pctTxt = " 손절 -" + str.tostring(distPct, "#.##") + "% 익절 +" + str.tostring(distPct * rr, "#.##") + "%"
+// v6에는 when= 이 없어서, 신호가 없을 때는 도달할 수 없는 가격(현재가의 100배)에 매수 대기 주문을 두고, 신호가 나면 현재가보다 낮은 가격으로 바꿔 다음 봉에 바로 사게 한다
+strategy.entry("롱", strategy.long, qty=math.max(qty, 1), stop=enter ? close * 0.5 : close * 100, alert_message="롱: SOXL 매수 /" + pctTxt + " (SOXL " + str.tostring(sl, "#.##") + " / " + str.tostring(tp, "#.##") + ")")
+// 숏도 같은 방식: 신호가 없을 때는 도달할 수 없는 낮은 가격(현재가의 1%)에 대기, 신호가 나면 현재가보다 높은 가격으로 바꿔 다음 봉에 바로 체결
+strategy.entry("숏", strategy.short, qty=math.max(qty, 1), stop=enterS ? close * 100 : close * 0.01, alert_message="숏: SOXS 매수 / SOXS 매수가 기준" + pctTxt + " (SOXL 기준 손절 " + str.tostring(sl, "#.##") + " 익절 " + str.tostring(tp, "#.##") + ")")
 
 // ===== 청산 =====
-if strategy.position_size > 0
-    strategy.exit("손절/익절", "롱", stop=sl, limit=tp)
-if strategy.position_size > 0 and exitOnSignal and (bear or (not isExt and close < vwapV))
-    strategy.close("롱", comment="신호 청산")
-    alert("[" + sessName + "] 청산 신호 " + syminfo.ticker + " 가격 " + str.tostring(close), alert.freq_once_per_bar_close)
-if flatNow and strategy.position_size != 0
-    strategy.close_all(comment="마감 청산")
+// 신호 청산·마감 청산은 손절가를 현재가보다 훨씬 위로 올려 다음 봉에 바로 팔리게 한다(롱의 손절 주문은 가격이 그보다 낮으면 즉시 체결)
+exitSig = strategy.position_size > 0 and exitOnSignal and (bear or (not isExt and close < vwapV))
+forceOut = flatNow or exitSig
+strategy.exit("청산", "롱", stop=forceOut ? close * 100 : sl, limit=forceOut ? na : tp, alert_message="청산: SOXL 매도")
+exitSigS = strategy.position_size < 0 and exitOnSignal and (bull or (not isExt and close > vwapV))
+forceOutS = flatNow or exitSigS
+strategy.exit("청산S", "숏", stop=forceOutS ? close * 0.01 : sl, limit=forceOutS ? na : tp, alert_message="청산: SOXS 매도")
 
 // ===== 표시 =====
 plot(vwapV, "VWAP", color.orange)
 plot(useHtf ? htfEma : na, "상위 봉 EMA", color.aqua)
-plot(strategy.position_size > 0 ? sl : na, "손절", color.red, style=plot.style_linebr)
-plot(strategy.position_size > 0 ? tp : na, "익절", color.green, style=plot.style_linebr)
-plotshape(longSignal and qty >= 1, "BUY", shape.triangleup, location.belowbar, color.green, size=size.small, text="BUY", textcolor=color.white)
+plot(strategy.position_size != 0 ? sl : na, "손절", color.red, style=plot.style_linebr)
+plot(strategy.position_size != 0 ? tp : na, "익절", color.green, style=plot.style_linebr)
+plotshape(enter, "BUY", shape.triangleup, location.belowbar, color.green, size=size.small, text="BUY", textcolor=color.white)
+plotshape(enterS, "SOXS", shape.triangledown, location.abovebar, color.red, size=size.small, text="SOXS", textcolor=color.white)
 bgcolor(isExt ? color.new(color.gray, 92) : na, title="시간외")
 bgcolor(dayStopped ? color.new(color.red, 88) : na, title="하루 손실 한도 도달")
+// 성적표: 전략 테스터를 못 열 때 차트 오른쪽 위에서 결과 확인
+var int firstT = time
+// 기록 구간: 이 날짜 이후에 청산된 거래만 따로 센다(무료 계정은 오래된 봉이 밀려나 누적 숫자가 바뀌기 때문)
+recStart = input.time(timestamp("02 Dec 2026 00:00 -0500"), "기록 시작일(이후 거래만 따로 집계)")
+newClose = strategy.closedtrades > nz(strategy.closedtrades[1])
+lastP = strategy.netprofit - nz(strategy.netprofit[1])
+inRec = newClose and time >= recStart
+var int recN = 0
+var int recW = 0
+var float recGP = 0.0
+var float recGL = 0.0
+recN := recN + (inRec ? 1 : 0)
+recW := recW + (inRec and lastP > 0 ? 1 : 0)
+recGP := recGP + (inRec and lastP > 0 ? lastP : 0.0)
+recGL := recGL + (inRec and lastP < 0 ? -lastP : 0.0)
+recPF = recGL > 0 ? recGP / recGL : na
+var table stats = table.new(position.top_right, 2, 14, bgcolor=color.new(color.black, 15), border_width=1)
+totT = strategy.closedtrades
+winR = totT > 0 ? strategy.wintrades / totT * 100 : na
+pfV = strategy.grossloss > 0 ? strategy.grossprofit / strategy.grossloss : na
+table.cell(stats, 0, 0, "시작일", text_color=color.white, text_size=size.small)
+table.cell(stats, 1, 0, str.format_time(firstT, "yyyy-MM-dd", ny), text_color=color.white, text_size=size.small)
+table.cell(stats, 0, 1, "순이익", text_color=color.white, text_size=size.small)
+table.cell(stats, 1, 1, str.tostring(strategy.netprofit, "#.##") + " (" + str.tostring(strategy.netprofit / strategy.initial_capital * 100, "#.##") + "%)", text_color=strategy.netprofit >= 0 ? color.lime : color.red, text_size=size.small)
+table.cell(stats, 0, 2, "거래 수", text_color=color.white, text_size=size.small)
+table.cell(stats, 1, 2, str.tostring(totT), text_color=color.white, text_size=size.small)
+table.cell(stats, 0, 3, "승률", text_color=color.white, text_size=size.small)
+table.cell(stats, 1, 3, str.tostring(winR, "#.#") + "%", text_color=color.white, text_size=size.small)
+table.cell(stats, 0, 4, "손익비(PF)", text_color=color.white, text_size=size.small)
+table.cell(stats, 1, 4, str.tostring(pfV, "#.##"), text_color=color.white, text_size=size.small)
+table.cell(stats, 0, 5, "최대 낙폭", text_color=color.white, text_size=size.small)
+table.cell(stats, 1, 5, str.tostring(strategy.max_drawdown, "#.##") + " (" + str.tostring(strategy.max_drawdown_percent, "#.##") + "%)", text_color=color.white, text_size=size.small)
+table.cell(stats, 0, 6, "보유 중(+롱 -숏)", text_color=color.white, text_size=size.small)
+table.cell(stats, 1, 6, str.tostring(strategy.position_size), text_color=color.white, text_size=size.small)
+table.cell(stats, 0, 7, "최근 신호", text_color=color.yellow, text_size=size.small)
+table.cell(stats, 1, 7, lastSide, text_color=color.yellow, text_size=size.small)
+table.cell(stats, 0, 8, "손절(매수가 대비)", text_color=color.yellow, text_size=size.small)
+table.cell(stats, 1, 8, "-" + str.tostring(slPct, "#.##") + "%", text_color=color.red, text_size=size.small)
+table.cell(stats, 0, 9, "익절(매수가 대비)", text_color=color.yellow, text_size=size.small)
+table.cell(stats, 1, 9, "+" + str.tostring(tpPct, "#.##") + "%", text_color=color.lime, text_size=size.small)
+table.cell(stats, 0, 10, "기록 거래(시작일 이후)", text_color=color.aqua, text_size=size.small)
+table.cell(stats, 1, 10, str.tostring(recN) + " / 30", text_color=color.aqua, text_size=size.small)
+table.cell(stats, 0, 11, "기록 승률", text_color=color.aqua, text_size=size.small)
+table.cell(stats, 1, 11, recN > 0 ? str.tostring(recW * 100.0 / recN, "#.#") + "%" : "-", text_color=color.aqua, text_size=size.small)
+table.cell(stats, 0, 12, "기록 PF", text_color=color.aqua, text_size=size.small)
+table.cell(stats, 1, 12, recN > 0 ? str.tostring(recPF, "#.##") : "-", text_color=color.aqua, text_size=size.small)
+table.cell(stats, 0, 13, "기록 순이익", text_color=color.aqua, text_size=size.small)
+table.cell(stats, 1, 13, str.tostring(recGP - recGL, "#.##"), text_color=recGP - recGL >= 0 ? color.lime : color.red, text_size=size.small)
