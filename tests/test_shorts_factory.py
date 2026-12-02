@@ -19,7 +19,7 @@ def test_placeholder_urls():
 
 def test_count_range():
     with pytest.raises(SystemExit):
-        parse_args(["https://x.y/z", "--count", "9"])
+        parse_args(["https://x.y/z", "--count", "0"])
     with pytest.raises(SystemExit):
         parse_args(["https://x.y/z", "--count", "21"])
     assert parse_args(["https://x.y/z"]).count == 15

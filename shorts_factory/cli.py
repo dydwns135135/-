@@ -14,7 +14,8 @@ from .util import ShortsError, fmt_tc, sha, video_info, write_srt
 def parse_args(argv=None):
     p = argparse.ArgumentParser(prog="shorts_factory", description="유튜브 영상 -> 자막 입힌 9:16 숏츠 10~20편")
     p.add_argument("url", nargs="?", help="유튜브 URL (--input-file 과 택일)")
-    p.add_argument("--count", type=int, default=15, help="요청 편수 10~20 (기본 15)")
+    p.add_argument("--count", type=int, default=15, help="요청 편수 1~20 (기본 15)")
+    p.add_argument("--max-duration", type=float, default=75, help="클립 최대 길이(초). 2분 한 편이면 --count 1 --max-duration 130")
     p.add_argument("--language", help="원본 언어 코드(예: en, ko). 기본: 자동 감지")
     p.add_argument("--subtitle-language", default="ko", help="화면 자막 언어. 기본 ko, 'original'이면 원본 언어 유지")
     p.add_argument("--output-dir", default="~/Desktop/shorts")
@@ -28,8 +29,8 @@ def parse_args(argv=None):
     p.add_argument("--whisper-model", default="small")
     p.add_argument("--preset", default="medium", help="x264 preset")
     a = p.parse_args(argv)
-    if not 10 <= a.count <= 20:
-        p.error("--count 는 10~20 사이여야 합니다")
+    if not 1 <= a.count <= 20:
+        p.error("--count 는 1~20 사이여야 합니다")
     if bool(a.url) == bool(a.input_file):
         p.error("URL 또는 --input-file 중 하나만 지정하세요")
     return a
@@ -51,7 +52,7 @@ def write_reports(root, man):
          f"- 자막 번역: {man['translation']['method']}" + (f" — {man['translation']['note']}" if man['translation'].get('note') else "")]
     if man.get("credit"):
         L.append(f"- 크레딧/게시 조건: {man['credit']}")
-    if len(clips) < 10:
+    if len(clips) < 10 and man['requested'] >= 10:
         L += ["", f"> 10편 미만({len(clips)}편): 기준(25~60초 독립 완결, 첫 문장 흡인력, 중복·협찬 제외)을 통과한 후보가 "
               "부족했습니다. 균등 분할로 편수를 채우지 않았습니다."]
     L += ["", "| # | 제목 | 원본 타임코드 | 길이 | 상태 |", "|---|---|---|---|---|"]
@@ -95,7 +96,7 @@ def main(argv=None):
         if not segs:
             raise ShortsError("전사 결과가 비어 있습니다.")
         print(f"[2/4] 전사: {tr['source']} / {tr['language']} / {len(segs)}개 세그먼트")
-        clips, sel = selector.select(segs, a.count, cache, a.edit_list)
+        clips, sel = selector.select(segs, a.count, cache, a.edit_list, a.max_duration)
         print(f"[3/4] 후보 선정: {sel['method']} → {len(clips)}편")
         tinfo = translate.apply(segs, clips, tr["language"], a.subtitle_language, cache)
         print(f"      자막 번역: {tinfo['method']}")

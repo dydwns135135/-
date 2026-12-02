@@ -39,7 +39,7 @@ def units(segments):
     return out
 
 
-def _score(us, i, j):
+def _score(us, i, j, good_hi=GOOD_HI):
     sub = us[i:j + 1]
     d = sub[-1]["end"] - sub[0]["start"]
     first, last = sub[0]["text"], sub[-1]["text"]
@@ -55,7 +55,7 @@ def _score(us, i, j):
         s -= 1.0
     wps = sum(_nwords(u["text"]) for u in sub) / d
     s += max(0.0, 1 - abs(wps - 2.7) / 2.7) * 1.5
-    s += 1.0 if GOOD_LO <= d <= GOOD_HI else 0.0
+    s += 1.0 if GOOD_LO <= d <= good_hi else 0.0
     s += 1.0 if TERMINAL.search(last) else -0.5
     gaps = [sub[k + 1]["start"] - sub[k]["end"] for k in range(len(sub) - 1)]
     s -= 1.5 * sum(g > 2.0 for g in gaps)
@@ -98,17 +98,17 @@ def pad_bounds(segments, start, end, pre=0.15, post=0.3):
         min(end + post, end + (next_start - end) / 2 if next_start - end < 2 * post else end + post)
 
 
-def heuristic_select(segments, count):
+def heuristic_select(segments, count, max_d=MAX_D):
     us = units(segments)
     cands = []
     for i in range(len(us)):
         for j in range(i, len(us)):
             d = us[j]["end"] - us[i]["start"]
-            if d > MAX_D:
+            if d > max_d:
                 break
             if d < MIN_D:
                 continue
-            cands.append((_score(us, i, j), i, j))
+            cands.append((_score(us, i, j, max(GOOD_HI, max_d - 15)), i, j))
     cands.sort(reverse=True)
     chosen = []
     for sc, i, j in cands:
@@ -190,7 +190,7 @@ def snap(segments, start, end):
     return pad_bounds(segments, st, en) if (st, en) != (start, end) else (start, end)
 
 
-def select(segments, count, cache, edit_list=None):
+def select(segments, count, cache, edit_list=None, max_d=MAX_D):
     """반환 (clips, 방식 기록). 우선순위: edit_list.json > LLM > 휴리스틱."""
     f = Path(edit_list) if edit_list else Path(cache) / "edit_list.json"
     if f.exists():
@@ -206,6 +206,6 @@ def select(segments, count, cache, edit_list=None):
             if clips:
                 return clips, {"method": "llm-anthropic", "model": os.environ.get("SHORTS_LLM_MODEL", "claude-sonnet-5-5")}
         except Exception as e:  # 네트워크·파싱 실패 시 휴리스틱으로 대체
-            clips = heuristic_select(segments, count)
+            clips = heuristic_select(segments, count, max_d)
             return clips, {"method": "heuristic", "note": f"LLM 선정 실패({type(e).__name__}) 후 대체"}
-    return heuristic_select(segments, count), {"method": "heuristic (API 키·외부 서비스 미사용)"}
+    return heuristic_select(segments, count, max_d), {"method": "heuristic (API 키·외부 서비스 미사용)"}
