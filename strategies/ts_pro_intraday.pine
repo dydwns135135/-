@@ -102,12 +102,6 @@ sl := enter ? close - stopDist : enterS ? close + stopDist : sl
 tp := enter ? close + stopDist * rr : enterS ? close - stopDist * rr : tp
 // 손절·익절 거리를 %로(신호 봉 종가 기준). 숏은 SOXS 기준으로 바꿔 적는다: SOXL +x%면 SOXS 약 -x%
 distPct = close > 0 ? stopDist / close * 100 : na
-var float slPct = na
-var float tpPct = na
-var string lastSide = "-"
-slPct := enter or enterS ? distPct : slPct
-tpPct := enter or enterS ? distPct * rr : tpPct
-lastSide := enter ? "SOXL 매수" : enterS ? "SOXS 매수" : lastSide
 pctTxt = enter or enterS ? " 손절 -" + str.tostring(distPct, "#.##") + "% 익절 +" + str.tostring(distPct * rr, "#.##") + "%" : ""
 msgL = enter ? "롱: SOXL 매수 /" + pctTxt + " (SOXL " + str.tostring(sl, "#.##") + " / " + str.tostring(tp, "#.##") + ")" : ""
 msgS = enterS ? "숏: SOXS 매수 / SOXS 매수가 기준" + pctTxt + " (SOXL 기준 손절 " + str.tostring(sl, "#.##") + " 익절 " + str.tostring(tp, "#.##") + ")" : ""
@@ -135,9 +129,3 @@ plotshape(enterS, "SOXS", shape.triangledown, location.abovebar, color.red, size
 bgcolor(isExt ? color.new(color.gray, 92) : na, title="시간외")
 bgcolor(dayStopped ? color.new(color.red, 88) : na, title="하루 손실 한도 도달")
 // 성적표: 전략 테스터를 못 열 때 차트 오른쪽 위에서 결과 확인
-var int firstT = time
-// 성적표: 계산 시간을 줄이려고 칸 하나에 여러 줄로 쓰고, 글자는 마지막 봉에서만 만든다
-var table stats = table.new(position.top_right, 1, 1, bgcolor=color.new(color.black, 15), border_width=1)
-totT = strategy.closedtrades
-txt = barstate.islast ? "시작일 " + str.format_time(firstT, "yyyy-MM-dd", ny) + "\n순이익 " + str.tostring(strategy.netprofit, "#.##") + " (" + str.tostring(strategy.netprofit / strategy.initial_capital * 100, "#.##") + "%)" + "\n거래 수 " + str.tostring(totT) + "\n승률 " + (totT > 0 ? str.tostring(strategy.wintrades * 100.0 / totT, "#.#") + "%" : "-") + "\n손익비(PF) " + (strategy.grossloss > 0 ? str.tostring(strategy.grossprofit / strategy.grossloss, "#.##") : "-") + "\n최대 낙폭 " + str.tostring(strategy.max_drawdown, "#.##") + " (" + str.tostring(strategy.max_drawdown_percent, "#.##") + "%)" + "\n보유 중(+롱 -숏) " + str.tostring(strategy.position_size) + "\n최근 신호 " + lastSide + "\n손절 -" + str.tostring(slPct, "#.##") + "% / 익절 +" + str.tostring(tpPct, "#.##") + "%" : ""
-table.cell(stats, 0, 0, txt, text_color=color.white, text_size=size.small, text_halign=text.align_left)
