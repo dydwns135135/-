@@ -128,4 +128,3 @@ plotshape(enter, "BUY", shape.triangleup, location.belowbar, color.green, size=s
 plotshape(enterS, "SOXS", shape.triangledown, location.abovebar, color.red, size=size.small, text="SOXS", textcolor=color.white)
 bgcolor(isExt ? color.new(color.gray, 92) : na, title="시간외")
 bgcolor(dayStopped ? color.new(color.red, 88) : na, title="하루 손실 한도 도달")
-// 성적표: 전략 테스터를 못 열 때 차트 오른쪽 위에서 결과 확인
