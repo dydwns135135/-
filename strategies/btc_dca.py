@@ -89,6 +89,7 @@ def cycles(px: pd.Series, min_gap_days: int = 700) -> list[pd.Timestamp]:
         elif ath_t is not None and p <= ath * 0.3 and (not peaks or (ath_t - peaks[-1]).days >= min_gap_days):
             if not peaks or peaks[-1] != ath_t:
                 peaks.append(ath_t)
+    peaks = [t for t in peaks if (t - px.index[0]).days >= 365]   # 데이터 시작 직후의 가짜 고점 제외
     last_ath = px.idxmax()
     if not peaks or (last_ath - peaks[-1]).days >= min_gap_days:
         peaks.append(last_ath)

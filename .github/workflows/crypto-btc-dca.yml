@@ -24,4 +24,6 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: PYTHONPATH=. python strategies/btc_dca.py --telegram
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then T=--telegram; else T=; fi   # 코드 수정(push)으로 돌 때는 텔레그램 생략
+          PYTHONPATH=. python strategies/btc_dca.py $T
