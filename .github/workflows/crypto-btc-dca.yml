@@ -1,0 +1,27 @@
+name: "crypto-btc-dca (비트코인 약세장 분할 매수 비교, 주문 없음)"
+
+# 지난 사이클에서 지금과 같은 상황(고점 대비 -59%, 또는 고점 후 14개월)에 한 번에·매달·가격 단계·섞기로 샀다면 어땠는지 계산한다.
+# 공개 시세(Bitstamp, 실패하면 Coinbase)만 쓰고 주문·API 키는 없다. 결과는 로그와 텔레그램으로.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - strategies/btc_dca.py
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-trader.txt
+      - run: pip install -r requirements-trader.txt
+      - name: Compare
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: PYTHONPATH=. python strategies/btc_dca.py --telegram
